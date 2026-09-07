@@ -6,15 +6,20 @@ import '../data/repositories/growth_repository.dart';
 import '../data/repositories/injection_repository.dart';
 import '../data/repositories/medication_repository.dart';
 import '../data/repositories/profile_repository.dart';
+import '../data/repositories/schedule_repository.dart';
 import '../data/repositories/settings_repository.dart';
 import '../data/repositories/site_repository.dart';
 import '../data/services/auth_service.dart';
 import '../data/services/backup_service.dart';
+import '../data/services/growth_reference_service.dart';
 import '../data/services/image_service.dart';
 import '../data/services/notification_service.dart';
+import '../data/services/reminder_sync.dart';
 import '../data/services/report_service.dart';
 import '../domain/models/enums.dart';
+import '../domain/services/growth_reference.dart';
 import '../domain/services/site_rotation_service.dart';
+import '../domain/services/weekly_plan.dart';
 
 /// The single database instance. Overridden in tests with an in-memory db.
 final databaseProvider = Provider<AppDatabase>((ref) {
@@ -43,6 +48,9 @@ final growthRepositoryProvider = Provider<GrowthRepository>(
 final medicationRepositoryProvider = Provider<MedicationRepository>(
   (ref) => MedicationRepository(ref.watch(databaseProvider)),
 );
+final scheduleRepositoryProvider = Provider<ScheduleRepository>(
+  (ref) => ScheduleRepository(ref.watch(databaseProvider)),
+);
 
 final rotationServiceProvider = Provider<SiteRotationService>(
   (ref) => const SiteRotationService(),
@@ -55,6 +63,12 @@ final backupServiceProvider = Provider<BackupService>(
 );
 final notificationServiceProvider = Provider<NotificationService>(
   (ref) => NotificationService(),
+);
+final reminderSyncProvider = Provider<ReminderSync>(
+  (ref) => ReminderSync(ref.watch(notificationServiceProvider)),
+);
+final growthReferenceServiceProvider = Provider<GrowthReferenceService>(
+  (ref) => GrowthReferenceService(),
 );
 final authServiceProvider = Provider<AuthService>((ref) => AuthService());
 final imageServiceProvider = Provider<ImageService>((ref) => ImageService());
@@ -123,6 +137,18 @@ final activeUnitSystemProvider = Provider<UnitSystem>((ref) {
   return UnitSystem.fromName(p?.unitSystem);
 });
 
+/// Which growth reference this profile's percentile charts use.
+final activeGrowthReferenceProvider = Provider<GrowthReference>((ref) {
+  final p = ref.watch(activeProfileProvider);
+  return GrowthReference.fromName(p?.growthReference);
+});
+
+/// The bundled LMS tables for one reference, loaded from assets on first use.
+final growthReferenceTablesProvider =
+    FutureProvider.family<GrowthReferenceTables, GrowthReference>(
+  (ref, reference) => ref.watch(growthReferenceServiceProvider).load(reference),
+);
+
 // --- Profile-scoped data (keyed by the active profile) ---
 
 final sitesProvider = StreamProvider<List<InjectionSiteRow>>((ref) {
@@ -147,6 +173,27 @@ final activeMedicationProvider = StreamProvider<MedicationRow?>((ref) {
   final id = ref.watch(activeProfileIdProvider);
   if (id == null) return const Stream.empty();
   return ref.watch(medicationRepositoryProvider).watchActive(id);
+});
+
+/// The active medication's per-weekday rows. Empty when the medication has no
+/// personalized plan, which resolves to the plain single-dose behaviour.
+final daySchedulesProvider = StreamProvider<List<DayScheduleRow>>((ref) {
+  final med = ref.watch(activeMedicationProvider).value;
+  if (med == null) return Stream.value(const <DayScheduleRow>[]);
+  return ref.watch(scheduleRepositoryProvider).watchForMedication(med.id);
+});
+
+/// The active medication's week, with every day resolved against the
+/// medication defaults. Always well formed, even with no plan stored at all.
+final weeklyPlanProvider = Provider<WeeklyPlan>((ref) {
+  final med = ref.watch(activeMedicationProvider).value;
+  final rows = ref.watch(daySchedulesProvider).value ?? const <DayScheduleRow>[];
+  return weeklyPlanFor(med, rows);
+});
+
+/// Today's resolved dose, reminder and whether an injection is expected.
+final todayPlanProvider = Provider<DayPlan>((ref) {
+  return ref.watch(weeklyPlanProvider).forDate(DateTime.now());
 });
 
 final doseChangesProvider = StreamProvider<List<DoseChangeRow>>((ref) {

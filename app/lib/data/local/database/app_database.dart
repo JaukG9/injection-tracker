@@ -18,6 +18,7 @@ part 'app_database.g.dart';
     DoseChanges,
     InjectionSites,
     Injections,
+    DaySchedules,
     GrowthEntries,
     AppMetas,
   ],
@@ -30,7 +31,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -50,6 +51,17 @@ class AppDatabase extends _$AppDatabase {
               await _reconcileSites(p.id);
             }
             await customStatement('PRAGMA foreign_keys = ON');
+          }
+          if (from < 3) {
+            // Per-weekday schedules, the growth-reference preference, and the
+            // marker for the "What's new" notes. Every new column has a default
+            // (or is nullable), so existing rows keep working untouched: a
+            // profile that never opens the new screens behaves exactly as it
+            // did before the update.
+            await m.createTable(daySchedules);
+            await m.addColumn(profiles, profiles.growthReference);
+            await m.addColumn(medications, medications.perDayEnabled);
+            await m.addColumn(appMetas, appMetas.lastSeenVersion);
           }
         },
         beforeOpen: (details) async {

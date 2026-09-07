@@ -11,6 +11,7 @@ import '../../../core/widgets/app_card.dart';
 import '../../../data/local/database/app_database.dart';
 import '../../../domain/models/enums.dart';
 import '../../../domain/services/adherence_service.dart';
+import '../../../domain/services/growth_reference.dart';
 
 class ReportsScreen extends ConsumerStatefulWidget {
   const ReportsScreen({super.key});
@@ -57,6 +58,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     final med = ref.read(activeMedicationProvider).value;
     final currentDose =
         await ref.read(medicationRepositoryProvider).currentDose(profileId);
+    // Percentiles need the bundled reference tables; a failed load just means
+    // the report prints without that column.
+    GrowthReferenceTables? tables;
+    try {
+      tables = await ref
+          .read(growthReferenceServiceProvider)
+          .load(ref.read(activeGrowthReferenceProvider));
+    } catch (_) {
+      tables = null;
+    }
     return ref.read(reportServiceProvider).buildDoctorReport(
           profile: profile,
           medication: med,
@@ -69,6 +80,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
           to: _range.end,
           units: ref.read(activeUnitSystemProvider),
           schedule: _spec(med),
+          plan: ref.read(weeklyPlanProvider),
+          referenceTables: tables,
         );
   }
 

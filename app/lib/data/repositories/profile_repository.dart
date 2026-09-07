@@ -4,8 +4,10 @@ import 'package:drift/drift.dart';
 
 import '../../core/utils/id_generator.dart';
 import '../../domain/models/enums.dart';
+import '../../domain/services/weekly_plan.dart';
 import '../local/database/app_database.dart';
 import '../local/database/seed_sites.dart';
+import 'schedule_repository.dart';
 
 /// Everything captured during onboarding to create the first profile.
 class ProfileDraft {
@@ -26,6 +28,8 @@ class ProfileDraft {
     this.everyNDays = 1,
     this.weekdays = const <int>{},
     this.reminderTime,
+    this.perDayEnabled = false,
+    this.dayOverrides = const <DayOverride>[],
   });
 
   final String name;
@@ -48,6 +52,12 @@ class ProfileDraft {
   final int everyNDays;
   final Set<int> weekdays;
   final String? reminderTime; // "HH:mm"
+
+  /// Whether the per-weekday plan below applies.
+  final bool perDayEnabled;
+
+  /// Per-weekday dose and reminder overrides, captured during onboarding.
+  final List<DayOverride> dayOverrides;
 
   String get scheduleConfigJson {
     switch (scheduleType) {
@@ -140,10 +150,32 @@ class ProfileRepository {
               presetId: Value(draft.presetId),
               scheduleType: Value(draft.scheduleType.name),
               scheduleConfig: Value(draft.scheduleConfigJson),
-              reminderTime: Value(draft.reminderTime),
+              reminderTime: Value(HhMm.normalize(draft.reminderTime)),
+              perDayEnabled: Value(draft.perDayEnabled),
               startedAt: Value(now),
             ),
           );
+
+      // Seed the per-weekday plan, if one was set up during onboarding.
+      if (draft.perDayEnabled) {
+        for (final o in draft.dayOverrides) {
+          if (o.weekday < 1 || o.weekday > 7) continue;
+          await _db.into(_db.daySchedules).insert(
+                DaySchedulesCompanion.insert(
+                  // Same deterministic id the schedule repository uses, so a
+                  // later save updates these rows instead of duplicating them.
+                  id: ScheduleRepository.rowId(medicationId, o.weekday),
+                  profileId: profileId,
+                  medicationId: medicationId,
+                  weekday: o.weekday,
+                  isActive: Value(o.isActive),
+                  doseValue: Value(o.doseValue),
+                  doseUnit: Value(o.doseUnit?.name),
+                  reminderTime: Value(HhMm.normalize(o.reminderTime)),
+                ),
+              );
+        }
+      }
 
       // Seed the initial dose change if a dose was provided.
       if (draft.doseValue != null) {
@@ -238,6 +270,7 @@ class ProfileRepository {
     String? name,
     UnitSystem? unitSystem,
     Sex? sex,
+    GrowthReference? growthReference,
     Object? healthcareProvider = _unset,
     Object? dateOfBirth = _unset,
     Object? avatarPath = _unset,
@@ -250,6 +283,9 @@ class ProfileRepository {
             ? const Value.absent()
             : Value(unitSystem.name),
         sex: sex == null ? const Value.absent() : Value(sex.name),
+        growthReference: growthReference == null
+            ? const Value.absent()
+            : Value(growthReference.name),
         healthcareProvider: identical(healthcareProvider, _unset)
             ? const Value.absent()
             : Value(healthcareProvider as String?),

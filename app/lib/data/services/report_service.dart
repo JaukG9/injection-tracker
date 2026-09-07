@@ -10,8 +10,10 @@ import '../../core/constants/app_constants.dart';
 import '../../domain/models/enums.dart';
 import '../../domain/services/adherence_service.dart';
 import '../../domain/services/growth_math.dart';
+import '../../domain/services/growth_reference.dart';
 import '../../domain/services/site_rotation_service.dart';
 import '../../domain/services/unit_converter.dart';
+import '../../domain/services/weekly_plan.dart';
 import '../local/database/app_database.dart';
 
 /// Builds a clinician-friendly PDF summary for a profile over a date range.
@@ -30,6 +32,8 @@ class ReportService {
     required DateTime to,
     required UnitSystem units,
     ScheduleSpec? schedule,
+    WeeklyPlan? plan,
+    GrowthReferenceTables? referenceTables,
   }) async {
     final doc = pw.Document();
     final df = DateFormat('MMM d, yyyy');
@@ -82,6 +86,27 @@ class ReportService {
             date: g.measuredAt, heightCm: g.heightCm, weightKg: g.weightKg))
         .toList();
     final velocities = GrowthMath.velocitySeries(samples);
+
+    // Height percentiles, when the profile has everything they need. Left out
+    // entirely otherwise, rather than printing an empty column.
+    final sex = Sex.fromName(profile.sex);
+    final dob = profile.dateOfBirth;
+    final showPercentiles = referenceTables != null &&
+        dob != null &&
+        sex != Sex.unspecified &&
+        referenceTables.supports(GrowthChartType.heightForAge, sex);
+    String percentileFor(GrowthEntryRow entry) {
+      if (!showPercentiles || entry.heightCm == null) return '-';
+      final age = ageInMonths(dob, entry.measuredAt);
+      if (age < 0) return '-';
+      final result = referenceTables.evaluate(
+        chart: GrowthChartType.heightForAge,
+        sex: sex,
+        ageMonths: age,
+        value: entry.heightCm!,
+      );
+      return result == null ? '-' : result.percentileLabel;
+    }
 
     pw.Widget sectionTitle(String t) => pw.Padding(
           padding: const pw.EdgeInsets.only(top: 16, bottom: 6),
@@ -200,7 +225,14 @@ class ReportService {
               headerDecoration:
                   const pw.BoxDecoration(color: PdfColor.fromInt(0xFFF0F4F8)),
               data: [
-                ['Date', 'Height', 'Weight', 'BMI', 'Velocity'],
+                [
+                  'Date',
+                  'Height',
+                  'Weight',
+                  'BMI',
+                  'Velocity',
+                  if (showPercentiles) 'Height %ile',
+                ],
                 for (var i = growthSorted.length - 1; i >= 0; i--)
                   [
                     df.format(growthSorted[i].measuredAt),
@@ -218,9 +250,48 @@ class ReportService {
                             ?.toStringAsFixed(1) ??
                         '-',
                     velocities[i]?.formatted(units) ?? '-',
+                    if (showPercentiles) percentileFor(growthSorted[i]),
                   ],
               ],
             ),
+          if (showPercentiles)
+            pw.Padding(
+              padding: const pw.EdgeInsets.only(top: 4),
+              child: pw.Text(
+                'Height percentiles read against the '
+                '${referenceTables.reference.fullName} reference. Percentiles '
+                'describe where a measurement sits among children of the same '
+                'age and sex; they are not a clinical assessment.',
+                style: pw.TextStyle(fontSize: 8, color: muted),
+              ),
+            ),
+
+          // Weekly plan, only when it actually differs day to day.
+          if (plan != null && plan.personalized) ...[
+            sectionTitle('Weekly schedule'),
+            pw.TableHelper.fromTextArray(
+              headerStyle: pw.TextStyle(
+                  fontWeight: pw.FontWeight.bold, fontSize: 9, color: blue),
+              cellStyle: const pw.TextStyle(fontSize: 9),
+              headerDecoration:
+                  const pw.BoxDecoration(color: PdfColor.fromInt(0xFFF0F4F8)),
+              cellAlignment: pw.Alignment.centerLeft,
+              data: [
+                ['Day', 'Injection', 'Dose', 'Reminder'],
+                for (final day in plan.all)
+                  [
+                    Weekdays.long(day.weekday),
+                    day.isActive ? 'Yes' : 'No',
+                    !day.isActive || day.doseValue == null
+                        ? '-'
+                        : '${_fmt(day.doseValue!)} ${day.doseUnit.label}',
+                    !day.isActive || day.reminderTime == null
+                        ? '-'
+                        : day.reminderTime!,
+                  ],
+              ],
+            ),
+          ],
 
           // Dose timeline.
           sectionTitle('Dose history'),

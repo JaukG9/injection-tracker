@@ -18,6 +18,11 @@ class MedicationRepository {
         .watchSingleOrNull();
   }
 
+  Future<MedicationRow?> getById(String id) {
+    return (_db.select(_db.medications)..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+  }
+
   /// The dose in effect on or before [asOf] (defaults to now). Ties on the same
   /// second are broken by insertion order (rowid) so the latest entry wins.
   Future<DoseChangeRow?> currentDose(String profileId, {DateTime? asOf}) {

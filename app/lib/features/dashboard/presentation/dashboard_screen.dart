@@ -10,10 +10,12 @@ import '../../../core/widgets/status_widgets.dart';
 import '../../../domain/models/enums.dart';
 import '../../../domain/services/dose_math.dart';
 import '../../../domain/services/site_rotation_service.dart';
+import '../../../domain/services/weekly_plan.dart';
 import '../../injection/presentation/dose_dialog.dart';
 import '../../injection/presentation/log_injection_screen.dart';
 import '../../profiles/presentation/profile_switcher.dart';
 import '../../rotation/presentation/rotation_map_section.dart';
+import '../../schedule/schedule_actions.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -79,7 +81,7 @@ class DashboardScreen extends ConsumerWidget {
           const SizedBox(height: 16),
           _SuggestionCard(recencies: recencies, suggestedKey: suggestedKey),
           const SizedBox(height: 16),
-          _CurrentDoseCard(),
+          const _CurrentDoseCard(),
           const SizedBox(height: 16),
           AppCard(
             title: 'Site Rotation Overview',
@@ -171,14 +173,29 @@ class _SuggestionCard extends StatelessWidget {
 }
 
 class _CurrentDoseCard extends ConsumerWidget {
+  const _CurrentDoseCard();
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final medication = ref.watch(activeMedicationProvider).value;
     final growth = ref.watch(growthEntriesProvider).value ?? const [];
+    final plan = ref.watch(weeklyPlanProvider);
+    final today = ref.watch(todayPlanProvider);
 
-    final doseValue = medication?.defaultDoseValue;
-    final doseUnit = DoseUnit.fromName(medication?.defaultDoseUnit);
+    // With a personalized plan the number that matters is today's, not the
+    // medication default, so the card follows the plan when there is one.
+    final doseValue = plan.personalized ? today.doseValue : medication?.defaultDoseValue;
+    final doseUnit = plan.personalized
+        ? today.doseUnit
+        : DoseUnit.fromName(medication?.defaultDoseUnit);
+
+    // An every-N-days schedule does not map onto weekdays, so "not today"
+    // wording is only shown for schedules that actually pick days.
+    final byWeekday = ScheduleType.fromName(medication?.scheduleType) ==
+        ScheduleType.specificWeekdays;
+    final restDay = byWeekday && !today.isActive;
+    final nextDay = restDay ? plan.nextActiveDate(DateTime.now()) : null;
 
     double? latestWeight;
     for (final g in growth) {
@@ -194,10 +211,14 @@ class _CurrentDoseCard extends ConsumerWidget {
     );
 
     return AppCard(
-      title: 'Current Dose',
+      title: plan.personalized ? "Today's Dose" : 'Current Dose',
       leading: const Icon(Icons.medication_outlined),
       trailing: TextButton(
-        onPressed: () => showDoseDialog(context, ref),
+        // When doses differ by day, the dose lives in the weekly plan, so send
+        // the user there instead of to the single-dose dialog.
+        onPressed: () => plan.dosesVary
+            ? editAndSaveWeeklySchedule(context, ref)
+            : showDoseDialog(context, ref),
         child: Text(doseValue == null ? 'Set' : 'Change'),
       ),
       child: Column(
@@ -214,6 +235,24 @@ class _CurrentDoseCard extends ConsumerWidget {
             const SizedBox(height: 2),
             Text(
               '≈ ${mgPerKg.toStringAsFixed(3)} mg/kg',
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.outline),
+            ),
+          ],
+          if (restDay) ...[
+            const SizedBox(height: 6),
+            Text(
+              nextDay == null
+                  ? 'No injection scheduled today.'
+                  : 'No injection scheduled today. Next: '
+                      '${Weekdays.long(nextDay.weekday)}.',
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.outline),
+            ),
+          ] else if (plan.personalized && plan.dosesVary) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Your dose for ${Weekdays.long(DateTime.now().weekday)}.',
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: theme.colorScheme.outline),
             ),

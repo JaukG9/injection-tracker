@@ -1,4 +1,4 @@
-package dev.ayaangoswami.injectiontracker
+package dev.ayaangoswami.sitecycle
 
 import io.flutter.embedding.android.FlutterActivity
 

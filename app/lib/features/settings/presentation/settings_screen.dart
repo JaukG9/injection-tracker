@@ -6,11 +6,16 @@ import 'package:intl/intl.dart';
 import '../../../app/providers.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/widgets/app_card.dart';
+import '../../../data/repositories/schedule_repository.dart';
 import '../../../domain/models/enums.dart';
+import '../../../domain/services/weekly_plan.dart';
 import '../../about/presentation/about_screen.dart';
 import '../../backup/presentation/backup_screen.dart';
+import '../../growth/presentation/growth_chart_screen.dart';
 import '../../medication/presentation/medication_edit_screen.dart';
 import '../../reports/presentation/reports_screen.dart';
+import '../../schedule/schedule_actions.dart';
+import '../../whats_new/presentation/whats_new_sheet.dart';
 import 'edit_profile_screen.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -63,7 +68,11 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 16),
-          _MedicationCard(),
+          const _MedicationCard(),
+          const SizedBox(height: 16),
+          const _ScheduleCard(),
+          const SizedBox(height: 16),
+          const _GrowthCard(),
           const SizedBox(height: 16),
           AppCard(
             title: 'Appearance',
@@ -133,8 +142,6 @@ class SettingsScreen extends ConsumerWidget {
           const SizedBox(height: 16),
           const _SecurityCard(),
           const SizedBox(height: 16),
-          const _RemindersCard(),
-          const SizedBox(height: 16),
           AppCard(
             title: 'Data & Backup',
             leading: const Icon(Icons.backup_outlined),
@@ -181,6 +188,12 @@ class SettingsScreen extends ConsumerWidget {
                   icon: const Icon(Icons.help_outline),
                   label: const Text('How it works & privacy'),
                 ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () => showWhatsNew(context),
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                  label: const Text('What is new in v${AppConstants.appVersion}'),
+                ),
               ],
             ),
           ),
@@ -201,6 +214,8 @@ class SettingsScreen extends ConsumerWidget {
 
 /// Shows the active medication with its route and a link to edit it.
 class _MedicationCard extends ConsumerWidget {
+  const _MedicationCard();
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
@@ -227,6 +242,229 @@ class _MedicationCard extends ConsumerWidget {
           Text(route.label,
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: theme.colorScheme.outline)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Schedule and reminders in one place: which days an injection is expected,
+/// the dose, and when to be nudged.
+///
+/// The switch is the fast path most people want, reminders on or off at a
+/// single time. Anything more, such as different days, different doses or
+/// different times, lives behind Edit, so the common case stays one tap.
+class _ScheduleCard extends ConsumerWidget {
+  const _ScheduleCard();
+
+  static const String _defaultTime = '20:00';
+
+  Future<void> _toggleReminders(
+    BuildContext context,
+    WidgetRef ref,
+    bool on,
+  ) async {
+    final med = ref.read(activeMedicationProvider).value;
+    if (med == null) return;
+    final schedules = ref.read(scheduleRepositoryProvider);
+
+    if (!on) {
+      await schedules.clearReminders(med.id);
+      await syncRemindersFor(ref, med.id);
+      return;
+    }
+
+    final granted =
+        await ref.read(notificationServiceProvider).requestPermission();
+    if (!granted) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+                'Notifications are turned off. You can turn them back on in '
+                'your phone settings.'),
+          ),
+        );
+      }
+      return;
+    }
+    await schedules.setBaseReminder(med.id, _defaultTime);
+    await syncRemindersFor(ref, med.id);
+  }
+
+  Future<void> _changeTime(
+    BuildContext context,
+    WidgetRef ref,
+    String? current,
+  ) async {
+    final med = ref.read(activeMedicationProvider).value;
+    if (med == null) return;
+    final minutes = HhMm.toMinutes(current) ?? 20 * 60;
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60),
+    );
+    if (picked == null) return;
+    await ref
+        .read(scheduleRepositoryProvider)
+        .setBaseReminder(med.id, HhMm.format(picked.hour, picked.minute));
+    await syncRemindersFor(ref, med.id);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final med = ref.watch(activeMedicationProvider).value;
+    final plan = ref.watch(weeklyPlanProvider);
+    final scheduleType = ScheduleType.fromName(med?.scheduleType);
+    final interval = everyNDaysFor(med);
+
+    final daysLabel = scheduleType == ScheduleType.everyNDays
+        ? 'Every $interval days'
+        : Weekdays.describe(plan.activeWeekdays);
+    final doseLabel = plan.dosesVary
+        ? 'Varies by day'
+        : (plan.defaultDoseValue == null
+            ? 'Not set'
+            : '${_fmtDose(plan.defaultDoseValue!)} ${plan.defaultDoseUnit.label}');
+    final remindersOn = plan.hasAnyReminder;
+    final singleTime = plan.remindersVary ? null : plan.defaultReminderTime;
+
+    return AppCard(
+      title: 'Schedule & Reminders',
+      leading: const Icon(Icons.event_repeat_outlined),
+      trailing: TextButton.icon(
+        onPressed:
+            med == null ? null : () => editAndSaveWeeklySchedule(context, ref),
+        icon: const Icon(Icons.edit_outlined, size: 18),
+        label: const Text('Edit'),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SummaryRow(icon: Icons.calendar_today_outlined, label: daysLabel),
+          _SummaryRow(
+              icon: Icons.medication_outlined, label: 'Dose: $doseLabel'),
+          if (plan.personalized)
+            const _SummaryRow(icon: Icons.tune, label: 'Personalized by day'),
+          const SizedBox(height: 4),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Reminders'),
+            subtitle: Text(
+              !remindersOn
+                  ? 'Off'
+                  : plan.remindersVary
+                      ? 'Different times on different days'
+                      : 'At ${_formatTime(context, singleTime)}',
+            ),
+            value: remindersOn,
+            onChanged:
+                med == null ? null : (v) => _toggleReminders(context, ref, v),
+          ),
+          if (remindersOn && !plan.remindersVary)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.schedule, size: 18),
+                label: Text('Change time (${_formatTime(context, singleTime)})'),
+                onPressed: () => _changeTime(context, ref, singleTime),
+              ),
+            ),
+          Text(
+            'A reminder is a gentle nudge, so it can arrive a little late '
+            'depending on your phone battery settings.',
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.outline),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _fmtDose(double v) =>
+      v == v.roundToDouble() ? v.toStringAsFixed(0) : '$v';
+
+  static String _formatTime(BuildContext context, String? hhmm) {
+    final minutes = HhMm.toMinutes(hhmm);
+    if (minutes == null) return 'no time set';
+    return TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60).format(context);
+  }
+}
+
+class _SummaryRow extends StatelessWidget {
+  const _SummaryRow({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: theme.colorScheme.outline),
+          const SizedBox(width: 8),
+          Expanded(child: Text(label, style: theme.textTheme.bodyMedium)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Growth reference preference, with a shortcut into the charts.
+class _GrowthCard extends ConsumerWidget {
+  const _GrowthCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final reference = ref.watch(activeGrowthReferenceProvider);
+
+    return AppCard(
+      title: 'Growth charts',
+      leading: const Icon(Icons.insights_outlined),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Percentile reference', style: theme.textTheme.labelLarge),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<GrowthReference>(
+              segments: [
+                for (final r in GrowthReference.values)
+                  ButtonSegment(value: r, label: Text(r.label)),
+              ],
+              selected: {reference},
+              onSelectionChanged: (s) {
+                final id = ref.read(activeProfileIdProvider);
+                if (id != null) {
+                  ref
+                      .read(profileRepositoryProvider)
+                      .updateProfile(id, growthReference: s.first);
+                }
+              },
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Charts are read against the ${reference.fullName} reference.',
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.outline),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const GrowthChartScreen(),
+              ),
+            ),
+            icon: const Icon(Icons.stacked_line_chart),
+            label: const Text('Open growth charts'),
+          ),
         ],
       ),
     );
@@ -407,118 +645,6 @@ class _SecurityCardState extends ConsumerState<_SecurityCard> {
           ],
           Text(
             'Your data always stays safely on this device.',
-            style: theme.textTheme.bodySmall
-                ?.copyWith(color: theme.colorScheme.outline),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Daily injection reminder: toggle + time picker. Schedules a local
-/// notification via [NotificationService] and stores the time on the
-/// active medication.
-class _RemindersCard extends ConsumerWidget {
-  const _RemindersCard();
-
-  TimeOfDay _parse(String? hhmm) {
-    if (hhmm == null) return const TimeOfDay(hour: 20, minute: 0);
-    final parts = hhmm.split(':');
-    return TimeOfDay(
-      hour: int.tryParse(parts.first) ?? 20,
-      minute: int.tryParse(parts.last) ?? 0,
-    );
-  }
-
-  Future<void> _enable(BuildContext context, WidgetRef ref, TimeOfDay time) async {
-    final med = ref.read(activeMedicationProvider).value;
-    final profile = ref.read(activeProfileProvider);
-    if (med == null) return;
-    final service = ref.read(notificationServiceProvider);
-    final granted = await service.requestPermission();
-    if (!granted) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-                'Notifications are turned off. You can turn them back on in '
-                "your phone's settings."),
-          ),
-        );
-      }
-      return;
-    }
-    final hhmm = '${time.hour.toString().padLeft(2, '0')}:'
-        '${time.minute.toString().padLeft(2, '0')}';
-    await ref.read(medicationRepositoryProvider).setReminderTime(med.id, hhmm);
-    await service.scheduleDailyReminder(
-      hour: time.hour,
-      minute: time.minute,
-      title: 'Injection reminder',
-      body: profile == null
-          ? 'Time to log the injection.'
-          : "Time for ${profile.name}'s injection.",
-    );
-  }
-
-  Future<void> _disable(WidgetRef ref) async {
-    final med = ref.read(activeMedicationProvider).value;
-    if (med != null) {
-      await ref.read(medicationRepositoryProvider).setReminderTime(med.id, null);
-    }
-    await ref.read(notificationServiceProvider).cancelDailyReminder();
-  }
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final med = ref.watch(activeMedicationProvider).value;
-    final reminderTime = med?.reminderTime;
-    final enabled = reminderTime != null;
-    final time = _parse(reminderTime);
-
-    return AppCard(
-      title: 'Daily Reminder',
-      leading: const Icon(Icons.notifications_outlined),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Remind me daily'),
-            subtitle: Text(enabled
-                ? 'At ${time.format(context)}'
-                : 'Off'),
-            value: enabled,
-            onChanged: (v) async {
-              if (v) {
-                await _enable(context, ref, time);
-              } else {
-                await _disable(ref);
-              }
-            },
-          ),
-          if (enabled)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                icon: const Icon(Icons.schedule, size: 18),
-                label: Text('Change time (${time.format(context)})'),
-                onPressed: () async {
-                  final picked = await showTimePicker(
-                    context: context,
-                    initialTime: time,
-                  );
-                  if (picked != null && context.mounted) {
-                    await _enable(context, ref, picked);
-                  }
-                },
-              ),
-            ),
-          Text(
-            'A reminder is a gentle nudge, so it can arrive a little late '
-            "depending on your phone's battery settings.",
             style: theme.textTheme.bodySmall
                 ?.copyWith(color: theme.colorScheme.outline),
           ),

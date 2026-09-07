@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
+import '../features/whats_new/presentation/whats_new_sheet.dart';
+import 'providers.dart';
 
 /// Direction of the next shell tab transition. Set by [HomeShell] the moment a
 /// tab is tapped — `true` when moving to a tab to the *left* of the current one
@@ -9,10 +13,36 @@ final ValueNotifier<bool> tabNavReverse = ValueNotifier<bool>(false);
 
 /// Top-level navigation shell. Shows a bottom [NavigationBar] on phones and a
 /// [NavigationRail] on wider screens (tablet/desktop), per the responsive plan.
-class HomeShell extends StatelessWidget {
+///
+/// This is also where the "What's new" notes are offered after an update. The
+/// shell is the first thing a returning user lands on and it is never built
+/// during onboarding or behind the app lock, so the notes cannot interrupt
+/// either of those.
+class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key, required this.child});
 
   final Widget child;
+
+  @override
+  ConsumerState<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends ConsumerState<HomeShell> {
+  /// Guards against a second sheet while the first is still open, since build
+  /// runs again whenever settings change.
+  bool _checkedWhatsNew = false;
+
+  void _maybeShowWhatsNew() {
+    if (_checkedWhatsNew) return;
+    final meta = ref.read(appMetaProvider).value;
+    // Settings load asynchronously; a later build will try again.
+    if (meta == null) return;
+    _checkedWhatsNew = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      maybeShowWhatsNew(context, ref);
+    });
+  }
 
   static const _destinations = [
     _Dest('/dashboard', Icons.home_outlined, Icons.home, 'Home'),
@@ -37,6 +67,10 @@ class HomeShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Watch so this rebuilds once settings arrive.
+    ref.watch(appMetaProvider);
+    _maybeShowWhatsNew();
+
     final index = _indexFor(context);
     final wide = MediaQuery.sizeOf(context).width >= 600;
 
@@ -58,14 +92,14 @@ class HomeShell extends StatelessWidget {
               ],
             ),
             const VerticalDivider(width: 1),
-            Expanded(child: child),
+            Expanded(child: widget.child),
           ],
         ),
       );
     }
 
     return Scaffold(
-      body: child,
+      body: widget.child,
       bottomNavigationBar: NavigationBar(
         selectedIndex: index,
         onDestinationSelected: (i) => _onTap(context, i),

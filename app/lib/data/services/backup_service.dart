@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/utils/id_generator.dart';
 import '../../domain/models/enums.dart';
+import '../../domain/services/weekly_plan.dart';
 import '../local/database/app_database.dart';
 import '../repositories/profile_repository.dart';
 
@@ -47,8 +48,12 @@ class BackupService {
         json['growthHistory'] is List;
   }
 
+  /// True for a backup this app wrote, at version 2 or the current version 3.
+  /// Version 2 files predate per-weekday schedules; they import fine, those
+  /// keys are just missing.
   static bool looksLikeV2(Map<String, dynamic> json) {
-    return json['version'] == 2 && json['profile'] is Map;
+    final version = json['version'];
+    return (version == 2 || version == 3) && json['profile'] is Map;
   }
 
   // --- Import (v1 → current schema) ---
@@ -158,7 +163,7 @@ class BackupService {
   /// injections (mapped by site key) and growth history.
   Future<ImportResult> importV2(Map<String, dynamic> json) async {
     if (!looksLikeV2(json)) {
-      throw BackupException("That file isn't a version 2 backup.");
+      throw BackupException("That file isn't a backup from this app.");
     }
     final p = json['profile'] as Map<String, dynamic>;
     final medJson = json['medication'] as Map<String, dynamic>?;
@@ -186,6 +191,27 @@ class BackupService {
       scheduleType = ScheduleType.daily;
     }
 
+    // Per-weekday plan (version 3 and later). Absent in a version 2 file, in
+    // which case the medication keeps its single dose and reminder.
+    final dayRows =
+        (json['daySchedules'] as List? ?? const []).cast<Map<String, dynamic>>();
+    final dayOverrides = <DayOverride>[
+      for (final d in dayRows)
+        if ((d['weekday'] as num?)?.toInt() case final weekday?)
+          if (weekday >= 1 && weekday <= 7)
+            DayOverride(
+              weekday: weekday,
+              isActive: d['isActive'] as bool? ?? true,
+              doseValue: (d['doseValue'] as num?)?.toDouble(),
+              doseUnit: d['doseUnit'] == null
+                  ? null
+                  : DoseUnit.fromName(d['doseUnit'] as String?),
+              reminderTime: d['reminderTime'] as String?,
+            ),
+    ];
+    final perDayEnabled =
+        (medJson?['perDayEnabled'] as bool? ?? false) && dayOverrides.isNotEmpty;
+
     // Create the profile (seeds sites + a medication) without an initial dose;
     // the dose timeline below is authoritative.
     final profileId = await _profiles.createFromDraft(
@@ -196,12 +222,26 @@ class BackupService {
         dateOfBirth: _parseDate(p['dateOfBirth'] as String?),
         healthcareProvider: p['healthcareProvider'] as String?,
         medicationName: (medJson?['name'] as String?) ?? 'Medication',
+        route: InjectionRoute.fromName(medJson?['route'] as String?),
+        presetId: medJson?['presetId'] as String?,
+        doseUnit: DoseUnit.fromName(medJson?['defaultDoseUnit'] as String?),
         scheduleType: scheduleType,
         everyNDays: everyN,
         weekdays: weekdays,
         reminderTime: medJson?['reminderTime'] as String?,
+        perDayEnabled: perDayEnabled,
+        dayOverrides: dayOverrides,
       ),
     );
+
+    // Not part of ProfileDraft because it is a display preference rather than
+    // something profile creation needs to be correct.
+    if (p['growthReference'] != null) {
+      await _profiles.updateProfile(
+        profileId,
+        growthReference: GrowthReference.fromName(p['growthReference'] as String?),
+      );
+    }
 
     final sites = await (_db.select(_db.injectionSites)
           ..where((t) => t.profileId.equals(profileId)))
@@ -326,6 +366,9 @@ class BackupService {
     final doses = await (_db.select(_db.doseChanges)
           ..where((t) => t.profileId.equals(profileId)))
         .get();
+    final daySchedules = await (_db.select(_db.daySchedules)
+          ..where((t) => t.profileId.equals(profileId)))
+        .get();
 
     final siteKeyById = {for (final s in sites) s.id: s.siteKey};
 
@@ -339,16 +382,30 @@ class BackupService {
         'sex': profile.sex,
         'dateOfBirth': profile.dateOfBirth?.toIso8601String(),
         'healthcareProvider': profile.healthcareProvider,
+        'growthReference': profile.growthReference,
       },
       'medication': medication == null
           ? null
           : {
               'name': medication.name,
+              'route': medication.route,
+              'presetId': medication.presetId,
               'scheduleType': medication.scheduleType,
               'scheduleConfig': medication.scheduleConfig,
               'reminderTime': medication.reminderTime,
               'defaultDoseUnit': medication.defaultDoseUnit,
+              'perDayEnabled': medication.perDayEnabled,
             },
+      'daySchedules': [
+        for (final d in daySchedules)
+          {
+            'weekday': d.weekday,
+            'isActive': d.isActive,
+            'doseValue': d.doseValue,
+            'doseUnit': d.doseUnit,
+            'reminderTime': d.reminderTime,
+          },
+      ],
       'doseChanges': [
         for (final d in doses)
           {

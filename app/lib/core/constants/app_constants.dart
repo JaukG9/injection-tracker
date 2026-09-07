@@ -11,7 +11,7 @@ class AppConstants {
   /// Short name for tight spots (welcome line, system unlock prompt) and to
   /// match the home-screen launcher label.
   static const String appShortName = 'SiteCycle';
-  static const String appVersion = '1.0.0';
+  static const String appVersion = '1.1.0';
 
   // Unit conversion (matches the original: IN_TO_CM = 2.54, LB_TO_KG = 0.453592).
   static const double inToCm = 2.54;
@@ -36,7 +36,10 @@ class AppConstants {
 
   // Backup format.
   static const String backupApp = 'Injection Tracker Backup';
-  static const int backupVersion = 2;
+  /// Backups are written at version 3 (adds the per-weekday plan and the
+  /// growth-reference choice). Version 2 files still import cleanly; the new
+  /// keys are simply absent.
+  static const int backupVersion = 3;
 
   static const String supportDisclaimer =
       'This app is just a memory aid. Always follow the injection, rotation, '

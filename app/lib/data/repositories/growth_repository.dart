@@ -59,6 +59,34 @@ class GrowthRepository {
     return id;
   }
 
+  /// Updates an existing measurement in place.
+  ///
+  /// Height and weight are written unconditionally so clearing one of them
+  /// (leaving just a weight, say) actually sticks. Every derived figure - BMI,
+  /// growth velocity, the trend chart, percentiles - is computed from the
+  /// stored rows rather than cached, so they all follow from this one write.
+  Future<void> update(
+    String id, {
+    required DateTime measuredAt,
+    required double? heightCm,
+    required double? weightKg,
+    required String? notes,
+  }) {
+    return (_db.update(_db.growthEntries)..where((t) => t.id.equals(id))).write(
+      GrowthEntriesCompanion(
+        measuredAt: Value(measuredAt),
+        heightCm: Value(heightCm),
+        weightKg: Value(weightKg),
+        notes: Value(notes),
+      ),
+    );
+  }
+
+  Future<GrowthEntryRow?> getById(String id) {
+    return (_db.select(_db.growthEntries)..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+  }
+
   Future<void> delete(String id) {
     return (_db.delete(_db.growthEntries)..where((t) => t.id.equals(id))).go();
   }

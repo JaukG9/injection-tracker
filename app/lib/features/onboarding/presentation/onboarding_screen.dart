@@ -6,11 +6,14 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/widgets/profile_avatar.dart';
 import '../../../data/local/database/seed_sites.dart';
 import '../../../data/repositories/profile_repository.dart';
+import '../../../data/repositories/schedule_repository.dart';
 import '../../../domain/models/enums.dart';
 import '../../../domain/models/medication_preset.dart';
+import '../../../domain/services/weekly_plan.dart';
 import '../../medication/presentation/medication_picker.dart';
 import '../../profiles/presentation/avatar_picker.dart';
 import '../../rotation/presentation/site_selection_screen.dart';
+import '../../schedule/presentation/weekly_schedule_screen.dart';
 
 /// First-run flow that captures the profile and creates it. Kept as a single
 /// scrollable form for clarity; can be split into a paged stepper later.
@@ -41,9 +44,66 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   // Empty = "all areas". The site chooser starts unselected; the user opts in
   // to the specific spots they use.
   Set<String> _enabledSiteKeys = {};
-  ScheduleType _schedule = ScheduleType.daily;
+  /// The schedule chosen in the weekly editor. Null until the user opens it,
+  /// which keeps the default (every day, no reminder) a single tap away.
+  WeeklyScheduleResult? _schedule;
   String? _avatarPath;
   bool _saving = false;
+
+  ScheduleType get _scheduleType => _schedule?.scheduleType ?? ScheduleType.daily;
+
+  Set<int> get _activeWeekdays =>
+      _schedule?.activeWeekdays ?? Weekdays.all.toSet();
+
+  /// One line describing the current schedule for the tile.
+  String get _scheduleSummary {
+    final s = _schedule;
+    if (s == null) return 'Every day';
+    if (s.scheduleType == ScheduleType.everyNDays) {
+      return 'Every ${s.everyNDays} days';
+    }
+    final days = Weekdays.describe(s.activeWeekdays);
+    if (!s.personalized) return days;
+    final plan = _planFromState();
+    final varying = <String>[
+      if (plan.dosesVary) 'doses',
+      if (plan.remindersVary) 'times',
+    ];
+    return varying.isEmpty ? days : '$days, ${varying.join(' and ')} vary by day';
+  }
+
+  /// The plan as it stands, so reopening the editor shows what was set before.
+  WeeklyPlan _planFromState() {
+    return WeeklyPlan.resolve(
+      personalized: _schedule?.personalized ?? false,
+      overrides: _schedule?.days ?? const [],
+      scheduledWeekdays: _activeWeekdays,
+      defaultDoseValue: double.tryParse(_dose.text.trim()),
+      defaultDoseUnit: _doseUnit,
+      defaultReminderTime: _schedule?.defaultReminderTime,
+    );
+  }
+
+  Future<void> _editSchedule() async {
+    final result = await editWeeklySchedule(
+      context,
+      plan: _planFromState(),
+      doseUnit: _doseUnit,
+      scheduleType: _scheduleType,
+      everyNDays: _schedule?.everyNDays ?? 2,
+      medicationName:
+          _medication.text.trim().isEmpty ? null : _medication.text.trim(),
+    );
+    if (result == null) return;
+    setState(() {
+      _schedule = result;
+      // Keep the dose field and the schedule in step, whichever was edited last.
+      final dose = result.defaultDoseValue;
+      _dose.text = dose == null
+          ? ''
+          : (dose == dose.roundToDouble() ? dose.toStringAsFixed(0) : '$dose');
+    });
+  }
 
   Future<void> _pickMedication() async {
     final preset = await showMedicationPicker(context);
@@ -103,7 +163,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       route: _route,
       presetId: _preset?.id,
       enabledSiteKeys: _enabledSiteKeys,
-      scheduleType: _schedule,
+      scheduleType: _scheduleType,
+      everyNDays: _schedule?.everyNDays ?? 1,
+      weekdays: _activeWeekdays,
+      reminderTime: _schedule?.defaultReminderTime,
+      perDayEnabled: _schedule?.personalized ?? false,
+      dayOverrides: _schedule?.days ?? const [],
     );
 
     final profileId =
@@ -111,7 +176,28 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     final settings = ref.read(settingsRepositoryProvider);
     // Switch to the new profile.
     await settings.setActiveProfile(profileId);
-    await settings.setOnboardingComplete(true);
+    // A profile set up on this version has already seen everything that is new
+    // in it, so onboarding is completed and the notes are marked read together.
+    await settings.completeOnboarding(AppConstants.appVersion);
+
+    // Schedule whatever reminders the new plan asks for.
+    final medication = await ref
+        .read(medicationRepositoryProvider)
+        .watchActive(profileId)
+        .first;
+    if (medication != null) {
+      final rows = await ref
+          .read(scheduleRepositoryProvider)
+          .forMedication(medication.id);
+      final plan = weeklyPlanFor(medication, rows);
+      if (plan.hasAnyReminder) {
+        await ref.read(notificationServiceProvider).requestPermission();
+      }
+      await ref.read(reminderSyncProvider).apply(
+            plan,
+            profileName: draft.name,
+          );
+    }
 
     if (!mounted) return;
     // Initial run: the router redirects to /dashboard when onboarding flips.
@@ -274,22 +360,27 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  DropdownButtonFormField<ScheduleType>(
-                    initialValue: _schedule,
-                    decoration:
-                        const InputDecoration(labelText: 'Injection schedule'),
-                    items: const [
-                      DropdownMenuItem(
-                          value: ScheduleType.daily, child: Text('Every day')),
-                      DropdownMenuItem(
-                          value: ScheduleType.everyNDays,
-                          child: Text('Every few days')),
-                      DropdownMenuItem(
-                          value: ScheduleType.specificWeekdays,
-                          child: Text('Specific weekdays')),
-                    ],
-                    onChanged: (v) =>
-                        setState(() => _schedule = v ?? ScheduleType.daily),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: _editSchedule,
+                    child: InputDecorator(
+                      decoration: const InputDecoration(
+                        labelText: 'Injection schedule',
+                        helperText:
+                            'Set different doses or reminder times per day if '
+                            'you need to',
+                        helperMaxLines: 2,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.event_repeat_outlined,
+                              size: 20, color: theme.colorScheme.primary),
+                          const SizedBox(width: 10),
+                          Expanded(child: Text(_scheduleSummary)),
+                          const Icon(Icons.chevron_right),
+                        ],
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 14),
                   InkWell(

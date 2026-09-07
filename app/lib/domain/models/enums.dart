@@ -57,7 +57,46 @@ enum UnitSystem {
   }
 }
 
-/// Biological sex (optional), used for growth percentile charts (Phase 3).
+/// Which published growth reference the percentile charts are read against.
+///
+/// Both are standard; they answer slightly different questions. WHO describes
+/// how healthy, breastfed children *should* grow under good conditions and
+/// covers birth onwards. CDC describes how US children *did* grow in a set of
+/// national surveys and starts at age two.
+enum GrowthReference {
+  who(
+    'WHO',
+    'World Health Organization',
+    'How healthy children grow in good conditions. Covers birth to 19 years '
+        'and is the reference most countries use for young children.',
+  ),
+  cdc(
+    'CDC',
+    'US Centers for Disease Control',
+    'Based on surveys of how US children actually grew. Covers ages 2 to 20 '
+        'and is widely used in the United States from age 2 up.',
+  );
+
+  const GrowthReference(this.label, this.fullName, this.blurb);
+
+  /// Short label shown on chips and chart headings.
+  final String label;
+
+  /// The body that publishes the reference.
+  final String fullName;
+
+  /// One-paragraph plain explanation shown when choosing a reference.
+  final String blurb;
+
+  static GrowthReference fromName(String? value) {
+    return GrowthReference.values.firstWhere(
+      (r) => r.name == value,
+      orElse: () => GrowthReference.who,
+    );
+  }
+}
+
+/// Biological sex (optional), used for growth percentile charts.
 enum Sex {
   male,
   female,

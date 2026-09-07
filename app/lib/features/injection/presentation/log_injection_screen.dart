@@ -10,6 +10,7 @@ import '../../../core/widgets/body_map.dart';
 import '../../../data/local/database/app_database.dart';
 import '../../../domain/models/enums.dart';
 import '../../../domain/models/medication_preset.dart';
+import '../../../domain/services/weekly_plan.dart';
 
 /// Full injection logging flow: pick a site on the body map, set the date/time,
 /// confirm or override the dose, add notes, and save (or mark as skipped).
@@ -36,6 +37,10 @@ class _LogInjectionScreenState extends ConsumerState<LogInjectionScreen> {
   bool _prefilled = false;
   bool _saving = false;
 
+  /// True once the user types in the dose field, after which the app stops
+  /// refilling it when the date changes.
+  bool _doseEdited = false;
+
   @override
   void initState() {
     super.initState();
@@ -59,12 +64,22 @@ class _LogInjectionScreenState extends ConsumerState<LogInjectionScreen> {
     _siteKey ??= ref.read(suggestedSiteProvider);
     final med = ref.read(activeMedicationProvider).value;
     if (med != null) {
-      if (med.defaultDoseValue != null && _dose.text.isEmpty) {
-        _dose.text = _fmt(med.defaultDoseValue!);
-      }
       _doseUnit = DoseUnit.fromName(med.defaultDoseUnit);
+      _fillDoseForDate();
     }
     _prefilled = true;
+  }
+
+  /// Fills the dose from the plan for the weekday being logged, so a
+  /// personalized schedule offers the right number for that day. Anything the
+  /// user has typed themselves is left alone.
+  void _fillDoseForDate() {
+    if (_doseEdited) return;
+    final plan = ref.read(weeklyPlanProvider);
+    final day = plan.forDate(_when);
+    final value = day.doseValue;
+    _dose.text = value == null ? '' : _fmt(value);
+    _doseUnit = day.doseUnit;
   }
 
   Future<void> _pickDateTime() async {
@@ -87,6 +102,7 @@ class _LogInjectionScreenState extends ConsumerState<LogInjectionScreen> {
         time?.hour ?? _when.hour,
         time?.minute ?? _when.minute,
       );
+      _fillDoseForDate();
     });
   }
 
@@ -299,7 +315,13 @@ class _LogInjectionScreenState extends ConsumerState<LogInjectionScreen> {
                     controller: _dose,
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Dose'),
+                    onChanged: (_) => _doseEdited = true,
+                    decoration: InputDecoration(
+                      labelText: 'Dose',
+                      helperText: ref.watch(weeklyPlanProvider).dosesVary
+                          ? 'Your ${Weekdays.long(_when.weekday)} dose'
+                          : null,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),

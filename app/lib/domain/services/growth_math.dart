@@ -46,6 +46,26 @@ class GrowthVelocity {
   }
 }
 
+/// Plausible bounds for a measurement, in canonical units.
+///
+/// These are not clinical limits; they are wide enough to cover any real person
+/// and exist only to catch the common data-entry slips, such as typing a height
+/// in centimetres while the app is set to inches, or adding a stray digit.
+class GrowthLimits {
+  const GrowthLimits._();
+
+  static const double minHeightCm = 20;
+  static const double maxHeightCm = 260;
+  static const double minWeightKg = 0.3;
+  static const double maxWeightKg = 400;
+
+  static bool heightIsPlausible(double cm) =>
+      cm >= minHeightCm && cm <= maxHeightCm;
+
+  static bool weightIsPlausible(double kg) =>
+      kg >= minWeightKg && kg <= maxWeightKg;
+}
+
 /// Pure growth calculations: BMI and annualized growth velocity.
 ///
 /// Ported from the prototype's `bmiFor` and the velocity block in

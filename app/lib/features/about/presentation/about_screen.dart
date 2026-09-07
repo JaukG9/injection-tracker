@@ -4,6 +4,7 @@ import '../../../app/theme/clinical_colors.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../domain/models/enums.dart';
+import '../../../domain/services/growth_reference.dart';
 
 /// Help / About: how the app works, the safety disclaimer, privacy, version.
 class AboutScreen extends StatelessWidget {
@@ -45,6 +46,58 @@ class AboutScreen extends StatelessWidget {
                       ?.copyWith(color: theme.colorScheme.outline),
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          AppCard(
+            title: 'Growth charts and percentiles',
+            leading: const Icon(Icons.insights_outlined),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'The Growth tab can plot a height, weight or BMI on the '
+                  'official growth charts published by the World Health '
+                  'Organization or the US Centers for Disease Control. You '
+                  'choose which one, and every chart says which it used.',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'A percentile answers one narrow question: out of 100 '
+                  'children of the same age and sex in that reference group, '
+                  'roughly how many would be shorter or lighter? The 40th '
+                  'percentile means about 40 would be.',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  growthPercentileDisclaimer,
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: theme.colorScheme.outline),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Charts need a date of birth and a sex in the profile, and '
+                  'each reference only covers certain ages: WHO from birth to '
+                  '19 years, CDC from 2 to 20.',
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: theme.colorScheme.outline),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          AppCard(
+            title: 'Your weekly schedule',
+            leading: const Icon(Icons.event_repeat_outlined),
+            child: Text(
+              'If your dose or reminder time is the same every injection day, '
+              'there is nothing to set up. If they differ, Settings then '
+              'Schedule & Reminders lets you give each day of the week its own '
+              'dose and its own reminder time. Whatever you set there is what '
+              'the app suggests when you log an injection on that day.',
+              style: theme.textTheme.bodyMedium,
             ),
           ),
           const SizedBox(height: 16),

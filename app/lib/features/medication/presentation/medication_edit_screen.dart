@@ -1,18 +1,20 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
 import '../../../data/local/database/app_database.dart';
 import '../../../data/local/database/seed_sites.dart';
+import '../../../data/repositories/schedule_repository.dart';
 import '../../../domain/models/enums.dart';
 import '../../../domain/models/medication_preset.dart';
 import '../../rotation/presentation/site_selection_screen.dart';
+import '../../schedule/schedule_actions.dart';
 import 'medication_picker.dart';
 
 /// Edits the active profile's medication: type/preset, name, unit, route and
-/// schedule. Dose amount is changed on the dashboard (dose history).
+/// allowed sites. The schedule lives on its own screen (one place for days,
+/// doses and reminders) and the dose amount is changed on the dashboard, which
+/// records it in the dose history.
 class MedicationEditScreen extends ConsumerStatefulWidget {
   const MedicationEditScreen({super.key});
 
@@ -23,18 +25,14 @@ class MedicationEditScreen extends ConsumerStatefulWidget {
 
 class _MedicationEditScreenState extends ConsumerState<MedicationEditScreen> {
   final _name = TextEditingController();
-  final _everyN = TextEditingController(text: '2');
   String? _presetId;
   DoseUnit _unit = DoseUnit.mg;
   InjectionRoute _route = InjectionRoute.subcutaneous;
-  ScheduleType _schedule = ScheduleType.daily;
-  final Set<int> _weekdays = {};
   bool _loaded = false;
 
   @override
   void dispose() {
     _name.dispose();
-    _everyN.dispose();
     super.dispose();
   }
 
@@ -44,26 +42,7 @@ class _MedicationEditScreenState extends ConsumerState<MedicationEditScreen> {
     _presetId = med.presetId;
     _unit = DoseUnit.fromName(med.defaultDoseUnit);
     _route = InjectionRoute.fromName(med.route);
-    _schedule = ScheduleType.fromName(med.scheduleType);
-    try {
-      final cfg = jsonDecode(med.scheduleConfig) as Map<String, dynamic>;
-      if (cfg['n'] != null) _everyN.text = '${cfg['n']}';
-      if (cfg['weekdays'] is List) {
-        _weekdays.addAll((cfg['weekdays'] as List).map((e) => e as int));
-      }
-    } catch (_) {}
     _loaded = true;
-  }
-
-  String get _scheduleConfigJson {
-    switch (_schedule) {
-      case ScheduleType.daily:
-        return '{}';
-      case ScheduleType.everyNDays:
-        return jsonEncode({'n': int.tryParse(_everyN.text.trim()) ?? 2});
-      case ScheduleType.specificWeekdays:
-        return jsonEncode({'weekdays': _weekdays.toList()..sort()});
-    }
   }
 
   Future<void> _pickPreset() async {
@@ -93,14 +72,16 @@ class _MedicationEditScreenState extends ConsumerState<MedicationEditScreen> {
   }
 
   Future<void> _save(MedicationRow med) async {
+    // The schedule is owned by the weekly schedule screen, so it is passed
+    // through untouched here rather than being rebuilt from stale local state.
     await ref.read(medicationRepositoryProvider).updateMedication(
           med.id,
           name: _name.text.trim().isEmpty ? 'Medication' : _name.text.trim(),
           presetId: _presetId,
           defaultUnit: _unit,
           route: _route,
-          scheduleType: _schedule,
-          scheduleConfigJson: _scheduleConfigJson,
+          scheduleType: ScheduleType.fromName(med.scheduleType),
+          scheduleConfigJson: med.scheduleConfig,
         );
     if (!mounted) return;
     Navigator.of(context).pop();
@@ -215,50 +196,23 @@ class _MedicationEditScreenState extends ConsumerState<MedicationEditScreen> {
           const SizedBox(height: 20),
           Text('Schedule', style: theme.textTheme.labelLarge),
           const SizedBox(height: 6),
-          DropdownButtonFormField<ScheduleType>(
-            initialValue: _schedule,
-            decoration: const InputDecoration(),
-            items: const [
-              DropdownMenuItem(value: ScheduleType.daily, child: Text('Every day')),
-              DropdownMenuItem(
-                  value: ScheduleType.everyNDays, child: Text('Every few days')),
-              DropdownMenuItem(
-                  value: ScheduleType.specificWeekdays,
-                  child: Text('Specific weekdays')),
-            ],
-            onChanged: (v) => setState(() => _schedule = v ?? ScheduleType.daily),
-          ),
-          if (_schedule == ScheduleType.everyNDays) ...[
-            const SizedBox(height: 12),
-            TextField(
-              controller: _everyN,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Every how many days?',
-                hintText: 'e.g. 2',
+          Builder(builder: (context) {
+            final plan = ref.watch(weeklyPlanProvider);
+            final type = ScheduleType.fromName(med.scheduleType);
+            final subtitle = type == ScheduleType.everyNDays
+                ? 'Every ${everyNDaysFor(med)} days'
+                : plan.summary;
+            return Card(
+              margin: EdgeInsets.zero,
+              child: ListTile(
+                leading: const Icon(Icons.event_repeat_outlined),
+                title: Text(subtitle),
+                subtitle: const Text('Days, doses and reminder times'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => editAndSaveWeeklySchedule(context, ref),
               ),
-            ),
-          ],
-          if (_schedule == ScheduleType.specificWeekdays) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 6,
-              children: [
-                for (var d = 1; d <= 7; d++)
-                  FilterChip(
-                    label: Text(_weekdayLabel(d)),
-                    selected: _weekdays.contains(d),
-                    onSelected: (on) => setState(() {
-                      if (on) {
-                        _weekdays.add(d);
-                      } else {
-                        _weekdays.remove(d);
-                      }
-                    }),
-                  ),
-              ],
-            ),
-          ],
+            );
+          }),
           const SizedBox(height: 24),
           FilledButton(
             onPressed: () => _save(med),
@@ -269,6 +223,4 @@ class _MedicationEditScreenState extends ConsumerState<MedicationEditScreen> {
     );
   }
 
-  String _weekdayLabel(int d) =>
-      const ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][d];
 }

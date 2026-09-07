@@ -22,6 +22,10 @@ class Profiles extends Table {
   IntColumn get colorSeed => integer().nullable()();
   TextColumn get healthcareProvider => text().nullable()();
 
+  /// Which growth reference the percentile charts use, as [GrowthReference.name]
+  /// ('who' or 'cdc').
+  TextColumn get growthReference => text().withDefault(const Constant('who'))();
+
   BoolColumn get isArchived =>
       boolean().withDefault(const Constant(false))();
   DateTimeColumn get createdAt => dateTime()();
@@ -66,6 +70,11 @@ class Medications extends Table {
 
   /// The catalog preset this medication was created from, if any.
   TextColumn get presetId => text().nullable()();
+
+  /// Whether the per-weekday plan in [DaySchedules] applies. When false the
+  /// medication behaves exactly as before: one dose and one reminder time for
+  /// every scheduled day.
+  BoolColumn get perDayEnabled => boolean().withDefault(const Constant(false))();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -147,6 +156,39 @@ class Injections extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+/// Per-weekday personalization for a medication: whether a dose is expected on
+/// that day and, optionally, a dose amount and reminder time that differ from
+/// the medication's defaults.
+///
+/// Rows are sparse on purpose. A weekday with no row simply inherits everything
+/// from the medication, so a partially filled plan is always valid.
+@DataClassName('DayScheduleRow')
+class DaySchedules extends Table {
+  TextColumn get id => text()();
+  TextColumn get profileId =>
+      text().references(Profiles, #id, onDelete: KeyAction.cascade)();
+  TextColumn get medicationId =>
+      text().references(Medications, #id, onDelete: KeyAction.cascade)();
+
+  /// ISO weekday: Mon = 1 .. Sun = 7.
+  IntColumn get weekday => integer()();
+
+  /// Whether an injection is expected on this weekday.
+  BoolColumn get isActive => boolean().withDefault(const Constant(true))();
+
+  /// Dose for this weekday; null inherits the medication's current dose.
+  RealColumn get doseValue => real().nullable()();
+
+  /// Stored as [DoseUnit.name]; null inherits the medication's unit.
+  TextColumn get doseUnit => text().nullable()();
+
+  /// Reminder time as "HH:mm"; null inherits the medication's reminder time.
+  TextColumn get reminderTime => text().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 @DataClassName('GrowthEntryRow')
 class GrowthEntries extends Table {
   TextColumn get id => text()();
@@ -181,6 +223,10 @@ class AppMetas extends Table {
   TextColumn get themeMode => text().withDefault(const Constant('system'))();
   BoolColumn get onboardingComplete =>
       boolean().withDefault(const Constant(false))();
+
+  /// The app version whose "What's new" notes have been shown. Null means the
+  /// install predates the flow, so the notes are still due.
+  TextColumn get lastSeenVersion => text().nullable()();
 
   @override
   Set<Column> get primaryKey => {id};
