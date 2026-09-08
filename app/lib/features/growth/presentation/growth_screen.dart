@@ -94,19 +94,7 @@ class _GrowthScreenState extends ConsumerState<GrowthScreen> {
     final entries = ref.watch(growthEntriesProvider).value ?? const [];
     final df = DateFormat('MMM d, yyyy');
 
-    // Velocity is computed over chronological order.
     final chrono = [...entries].reversed.toList();
-    final samples = chrono
-        .map((e) => GrowthSample(
-              date: e.measuredAt,
-              heightCm: e.heightCm,
-              weightKg: e.weightKg,
-            ))
-        .toList();
-    final velocities = GrowthMath.velocitySeries(samples);
-    final velocityById = <String, GrowthVelocity?>{
-      for (var i = 0; i < chrono.length; i++) chrono[i].id: velocities[i],
-    };
 
     return Scaffold(
       appBar: AppBar(title: const Text('Growth Tracker')),
@@ -205,7 +193,6 @@ class _GrowthScreenState extends ConsumerState<GrowthScreen> {
                           heightCm: e.heightCm,
                           weightKg: e.weightKg,
                           units: units,
-                          velocity: velocityById[e.id],
                           notes: e.notes,
                           onEdit: () => _edit(e),
                           onDelete: () => _delete(e),
@@ -326,7 +313,6 @@ class _GrowthTile extends StatelessWidget {
     required this.heightCm,
     required this.weightKg,
     required this.units,
-    required this.velocity,
     required this.notes,
     required this.onEdit,
     required this.onDelete,
@@ -336,7 +322,6 @@ class _GrowthTile extends StatelessWidget {
   final double? heightCm;
   final double? weightKg;
   final UnitSystem units;
-  final GrowthVelocity? velocity;
   final String? notes;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -373,14 +358,6 @@ class _GrowthTile extends StatelessWidget {
                         Text('BMI ${bmi.toStringAsFixed(1)}',
                             style: theme.textTheme.bodySmall
                                 ?.copyWith(color: theme.colorScheme.outline)),
-                      if (velocity != null)
-                        Text('${velocity!.formatted(units)} growth',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: velocity!.isPositive
-                                  ? context.clinical.good
-                                  : theme.colorScheme.error,
-                              fontWeight: FontWeight.w600,
-                            )),
                     ],
                   ),
                   if ((notes ?? '').isNotEmpty)
