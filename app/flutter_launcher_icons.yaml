@@ -1,0 +1,13 @@
+# Copy this folder's contents into assets/icon/ and put this file in your project root.
+#   flutter pub add dev:flutter_launcher_icons
+#   dart run flutter_launcher_icons
+flutter_launcher_icons:
+  image_path: "assets/icon/blue/icon-1024.png"
+  ios: true
+  remove_alpha_ios: true
+  image_path_ios_dark_transparent: "assets/icon/dark/foreground.png"
+  android: true
+  adaptive_icon_background: "assets/icon/blue/background.png"
+  adaptive_icon_foreground: "assets/icon/blue/android-foreground.png"
+  adaptive_icon_foreground_inset: 0  # artwork is already sized for the safe zone
+  adaptive_icon_monochrome: "assets/icon/android-monochrome.png"
