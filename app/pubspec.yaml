@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.1.0+3
+version: 1.1.0+4
 
 environment:
   sdk: ^3.12.2
@@ -76,9 +76,11 @@ dev_dependencies:
 flutter_launcher_icons:
   android: true
   ios: true
-  image_path: "assets/icon/app_icon.png"
-  adaptive_icon_background: "#2C5F8A"
-  adaptive_icon_foreground: "assets/icon/app_icon_foreground.png"
+  image_path: "assets/icon/blue/icon-1024.png"
+  image_path_ios_dark_transparent: "assets/icon/dark/icon-1024.png"
+  adaptive_icon_background: "assets/icon/blue/background.png"
+  adaptive_icon_foreground: "assets/icon/blue/android-foreground.png"
+  adaptive_icon_monochrome: "assets/icon/android-monochrome.png"
   remove_alpha_ios: true
 
 # For information on the generic Dart part of this file, see the
@@ -96,6 +98,7 @@ flutter:
   # tool/growth_reference/README.md for their provenance.
   assets:
     - assets/growth/
+    - assets/images/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

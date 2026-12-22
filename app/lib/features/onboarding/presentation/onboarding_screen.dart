@@ -227,8 +227,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 padding: const EdgeInsets.all(20),
                 children: [
                   const SizedBox(height: 8),
-                  Icon(Icons.vaccines_outlined,
-                      size: 44, color: theme.colorScheme.primary),
+                  Center(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Image.asset('assets/images/logo.png',
+                          width: 72, height: 72),
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   Text(
                       widget.isInitial
